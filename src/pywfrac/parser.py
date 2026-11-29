@@ -752,7 +752,7 @@ class RacParser:
             stat_byte[8] |= 8
 
         # The app echoes the true model constant here, including the ones our
-        # ModelNr grouping folds away (3 = ZT, 64 = FDT) - a mismatch in this
+        # ModelNr grouping folds away (3 = ZT, 4 = Global-2026, 64 = PAC) - a mismatch in this
         # byte is what other clients saw rejected with result 12.
         model_nr_raw = aircon_stat.ModelNrRaw
         if not isinstance(model_nr_raw, int) or not 0 <= model_nr_raw <= 127:
@@ -813,11 +813,11 @@ class RacParser:
         ac_device.CoolHotJudge = (content[8] & 8) <= 0
         ac_device.ModelNrRaw = content[0] & 127
         ac_device.Capabilities = get_capabilities(ac_device.ModelNrRaw)
-        if ac_device.ModelNrRaw == 3:
-            # ZT series (new 2026 model line) uses the same wire-protocol byte
-            # layout as ModelNr 2 (self-clean bits etc.), so it is grouped
-            # with it here. This grouping is protocol-only, not a feature-
-            # capability claim: ZT-2025 *does* have VacantProperty, unlike
+        if ac_device.ModelNrRaw in (3, 4):
+            # ZT-2025 and Global-2026 have self-clean like ModelNr 2, and the
+            # app sets those bits by capability, not by model number, so they
+            # are grouped with it here. This grouping is protocol-only, not a
+            # feature-capability claim: both *do* have VacantProperty, unlike
             # real ModelNr 2 units - see the capability table above - so
             # occupancy/Home Leave gating must use Capabilities, not this
             # ModelNr value.

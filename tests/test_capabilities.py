@@ -5,6 +5,8 @@ Ground truth is the app's own `res/values/arrays.xml`
 flag order) - see capabilities.py's own docstring.
 """
 
+import dataclasses
+
 import pytest
 
 from pywfrac import OperationMode, RacParser
@@ -43,10 +45,17 @@ def test_raw_3_is_zt_2025_and_keeps_vacant_property():
     assert caps.operation_data is True
 
 
-def test_raw_64_is_fdt_2023():
+def test_raw_4_is_global_2026():
+    # Matches zt_2025 except for the wider setpoint range.
+    caps = get_capabilities(4)
+    assert caps == dataclasses.replace(get_capabilities(3), preset_temp_range_2=False)
+
+
+def test_raw_64_is_pac_2023():
     caps = get_capabilities(64)
     assert caps.led_light is True
     assert caps.preset_temp_auto is True
+    assert caps.temp_information is True
     assert caps.vacant_property is False
 
 
@@ -74,7 +83,7 @@ _RANGE_2 = {
 @pytest.mark.parametrize(
     ("raw_model", "expected"),
     # zt_2025 (3) is the only preset_temp_range_2 table
-    [(0, _PLAIN), (1, _PLAIN), (2, _PLAIN), (64, _PLAIN), (3, _RANGE_2)],
+    [(0, _PLAIN), (1, _PLAIN), (2, _PLAIN), (4, _PLAIN), (64, _PLAIN), (3, _RANGE_2)],
 )
 def test_setpoint_range_per_mode(raw_model, expected):
     caps = get_capabilities(raw_model)

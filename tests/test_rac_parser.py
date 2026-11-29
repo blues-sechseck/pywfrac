@@ -110,6 +110,18 @@ def test_model_nr_raw_3_maps_to_model_nr_2(parser):
     assert ac.Capabilities.vacant_property is True
 
 
+def test_model_nr_raw_4_maps_to_model_nr_2(parser):
+    # Global-2026 has self-clean like ZT-2025, so it shares the ModelNr 2
+    # self-clean bits while its capabilities come from its own table.
+    ac = Aircon()
+    content = [4] + [0] * 17
+    parser._parse_basic_settings(ac, content)
+    assert ac.ModelNrRaw == 4
+    assert ac.ModelNr == 2
+    assert ac.Capabilities.entrust is True
+    assert ac.Capabilities.operation_data is True
+
+
 def test_model_nr_raw_unrecognized_yields_minus_one(parser):
     ac = Aircon()
     content = [99] + [0] * 17
@@ -762,15 +774,16 @@ def test_receive_to_bytes_entrust_round_trips(parser):
 
 # --- receive_to_bytes(): byte 0 carries the reported model constant -----
 #
-# ModelNr folds ZT (raw 3) onto 2 and leaves anything unrecognised at -1, so
-# echoing it would send a ZT unit a 2 and an FDT unit nothing. The app echoes
+# ModelNr folds ZT (raw 3) and Global-2026 (raw 4) onto 2 and leaves anything
+# unrecognised at -1, so echoing it would send a ZT unit a 2 and a PAC unit
+# nothing. The app echoes
 # the reported byte instead, and a mismatch here is what other clients saw
 # answered with result 12.
 
 
 @pytest.mark.parametrize(
     ("model_nr", "model_nr_raw"),
-    [(1, 1), (2, 2), (2, 3), (-1, 64)],
+    [(1, 1), (2, 2), (2, 3), (2, 4), (-1, 64)],
 )
 def test_receive_to_bytes_preserves_raw_model_byte(parser, model_nr, model_nr_raw):
     stat = _base_stat(ModelNr=model_nr, ModelNrRaw=model_nr_raw)

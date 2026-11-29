@@ -1,8 +1,10 @@
 """Per-model feature capability table, ported from the official app.
 
 Ground truth: the app's own `res/values/arrays.xml`
-(`model_no_type_function_*`, 5 tables x 17 flags) and `model/ModelNoType.java`
-(flag order, table selection).
+(`model_no_type_function_*`, 7 tables) and `model/ModelNoType.java` (flag
+order, table selection). The app's tables carry two more flags (vane
+adjustment lock, central control) that only the PAC line sets; they are not
+ported.
 """
 
 from dataclasses import dataclass
@@ -131,7 +133,26 @@ _ZT_2025: Final = ModelCapabilities(
     preset_temp_range_2=True,
     operation_data=True,
 )
-_FDT_2023: Final = ModelCapabilities(
+_GLOBAL_2026: Final = ModelCapabilities(
+    power_consumption=False,
+    vacant_property=True,
+    self_clean_operation=True,
+    wind_direction_lr=True,
+    entrust=True,
+    led_light=False,
+    auto_heating=True,
+    home_leave_mode=True,
+    temp_information=True,
+    indoor_and_outdoor_temp=True,
+    preset_temp_auto=False,
+    call_center_phone_number=False,
+    outdoor_temp_always_show=True,
+    outdoor_temp_outside_tokyo=False,
+    cool_hot_judge=True,
+    preset_temp_range_2=False,
+    operation_data=True,
+)
+_PAC_2023: Final = ModelCapabilities(
     power_consumption=False,
     vacant_property=False,
     self_clean_operation=False,
@@ -140,7 +161,7 @@ _FDT_2023: Final = ModelCapabilities(
     led_light=True,
     auto_heating=False,
     home_leave_mode=False,
-    temp_information=False,
+    temp_information=True,
     indoor_and_outdoor_temp=True,
     preset_temp_auto=True,
     call_center_phone_number=False,
@@ -152,13 +173,14 @@ _FDT_2023: Final = ModelCapabilities(
 )
 
 # Raw ModelNr byte -> table. Not a sequential scheme - hardcoded in
-# ModelNoType.java:getArrayPosition(): 1/2/3/64 map to their own table,
+# ModelNoType.java:getArrayPosition(): 1/2/3/4/64 map to their own table,
 # everything else (including 0) falls back to separate_2021.
 _TABLE_BY_RAW: Final = {
     1: _GLOBAL_2022,
     2: _HIGH_END_FOR_JAPANESE_2023,
     3: _ZT_2025,
-    64: _FDT_2023,
+    4: _GLOBAL_2026,
+    64: _PAC_2023,
 }
 
 
