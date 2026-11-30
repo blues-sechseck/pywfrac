@@ -7,6 +7,7 @@ import functools
 import json
 import logging
 import os
+import re
 import ssl
 import time
 from collections.abc import Mapping
@@ -16,6 +17,7 @@ from typing import Any, cast
 import aiohttp
 from aiohttp import ClientError, ClientSession
 
+from .account import AccountManagementVersion, account_management_version
 from .models.aircon import Aircon, AirconCommands, AirconStat
 from .models.status import AirconStatus, FirmwareInfo
 from .parser import RacParser
@@ -26,12 +28,28 @@ _LOGGER = logging.getLogger(__name__)
 _HTTP_LOG = _LOGGER.getChild("http")
 
 # The operator and device ids are what the module checks a write against - a
-# request carrying them is accepted. Debug logs are routinely attached to
-# public issue reports, so they never appear in one. The airco id and the host
-# stay: they say which unit a line is about, they are the only thing that makes
-# a two-unit log readable, and neither lets anyone act on the unit.
+# request carrying them is accepted. The unit's MAC address takes the operator
+# id's place under V2 account management, so it is held to the same standard.
+# Debug logs are routinely attached to public issue reports, so none of them
+# appear in one. The airco id and the host stay: they say which unit a line is
+# about, they are the only thing that makes a two-unit log readable, and
+# neither lets anyone act on the unit.
 _REDACTED = "**redacted**"
-_REDACT_KEYS = frozenset({"operatorId", "accountId", "deviceId"})
+_REDACT_KEYS = frozenset({"operatorId", "accountId", "deviceId", "macAddress"})
+# The MAC is not known until getDeviceInfo has answered, and that answer is
+# logged as text before anything can be learned from it.
+_MAC_FIELD = re.compile(r'("macAddress"\s*:\s*)"[^"]*"')
+
+# Commands that are made under the unit's MAC when it speaks V2. Reads stay on
+# the V1 envelope, as the official app sends them.
+_V2_COMMANDS = frozenset({"setAirconStat", "updateAccountInfo", "deleteAccountInfo"})
+_API_VERSION_V1 = "1.0"
+_API_VERSION_V2 = "2.0"
+# Registration refusals that can mean "wrong format": 20 is what the official
+# app reads as "update required", 10 an internal error. 1/11/12 are the write
+# lock or the indoor unit declining - passing conditions that must not move a
+# unit onto the other format for good.
+_FORMAT_REFUSALS = frozenset({10, 20})
 
 
 def _redact_mapping(value: Any) -> Any:
@@ -178,6 +196,10 @@ class WfRacRegistrationError(WfRacCommandError):
     """
 
 
+class _WfRacFormatRefusedError(WfRacCommandError):
+    """A registration refusal that may be about the request's format."""
+
+
 class WfRacAccountTableFullError(WfRacCommandError):
     """Raised when registering answers result 2.
 
@@ -230,7 +252,7 @@ class WfRacMalformedResponseError(WfRacConnectionError):
 class Repository:
     """Simple Api class to send and get Aircon information"""
 
-    api_version = "1.0"
+    api_version = _API_VERSION_V1
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
@@ -275,6 +297,12 @@ class Repository:
         self._parser = RacParser()
         # Needed to register again on its own (see async_send_command).
         self._time_zone = time_zone
+        # V2 account management: set by the caller from the unit's firmware, see
+        # detect_account_management(). V1 until told otherwise.
+        self._account_version = AccountManagementVersion.V1
+        self._device_mac: str | None = None
+        self._fallback_used = False
+        self._missing_mac_logged = False
 
     @property
     def method(self) -> str | None:
@@ -316,10 +344,10 @@ class Repository:
         can be replaced literally - which also covers whatever key a firmware
         branch happens to put them under.
         """
-        for secret in (self._operator_id, self._device_id):
+        for secret in (self._operator_id, self._device_id, self._device_mac):
             if secret:
                 body = body.replace(secret, _REDACTED)
-        return body
+        return _MAC_FIELD.sub(rf'\1"{_REDACTED}"', body)
 
     def _parse_body(self, command: str, raw: bytes) -> dict[str, Any]:
         """Turn one response body into JSON, or say what was wrong with it.
@@ -358,6 +386,7 @@ class Repository:
         contents: dict[str, Any] | None = None,
         *,
         timestamp_offset: int = 0,
+        account_version: AccountManagementVersion | None = None,
     ) -> dict[str, Any]:
         async def _execute_request(protocol: str) -> dict[str, Any]:
             """Executes a single POST request and returns the JSON response."""
@@ -402,11 +431,19 @@ class Repository:
                 # Both mean the same thing to a caller - no answer to act on.
                 raise WfRacConnectionError(f"Aircon returned error: {ex}") from ex
 
-        data = {
-            "apiVer": self.api_version,
+        v2 = (
+            command in _V2_COMMANDS
+            and self._resolve_version(
+                account_version if account_version is not None else self._account_version
+            )
+            is AccountManagementVersion.V2
+        )
+        data: dict[str, Any] = {
+            "apiVer": _API_VERSION_V2 if v2 else self.api_version,
             "command": command,
             "deviceId": self._device_id,  # is unique device ID (on android it is called android_id)
-            "operatorId": self._operator_id,  # is generated UUID
+            # A generated UUID; under V2 every client of the unit shares its MAC.
+            "operatorId": self._device_mac if v2 else self._operator_id,
             # The module has no RTC: it reads its clock from this field, and the
             # write lock a setAirconStat takes runs until timestamp + 60. A
             # negative offset backdates it to give up part of that lock (see
@@ -414,6 +451,8 @@ class Repository:
             # every other request.
             "timestamp": round(time.time()) + timestamp_offset,
         }
+        if v2 and command == "setAirconStat":
+            data["opemode"] = 0
         if contents is not None:
             data["contents"] = contents
 
@@ -543,6 +582,76 @@ class Repository:
         """How often each non-zero `result` code came back, per command."""
         return {command: dict(codes) for command, codes in self._result_codes.items()}
 
+    @property
+    def account_management_version(self) -> AccountManagementVersion:
+        """The account management writes and registrations are made under."""
+        return self._account_version
+
+    @property
+    def device_mac(self) -> str | None:
+        """The unit's MAC as getDeviceInfo reported it, once known."""
+        return self._device_mac
+
+    @property
+    def account_management_fallback_used(self) -> bool:
+        """True once a registration only went through in the other format.
+
+        The version then stays on the one that worked, whatever the firmware
+        strings say.
+        """
+        return self._fallback_used
+
+    def configure_account_management(
+        self, version: AccountManagementVersion, mac: str | None = None
+    ) -> None:
+        """Set the account management by hand; a `mac` of None keeps the known one.
+
+        Forgets an earlier fallback, so the caller's choice stands.
+        """
+        self._account_version = version
+        if mac:
+            self._device_mac = mac
+        self._fallback_used = False
+        self._missing_mac_logged = False
+
+    def detect_account_management(self, status: AirconStatus) -> AccountManagementVersion:
+        """Derive the version from a status answer's firmware and model number.
+
+        Does nothing once a fallback has settled the question: the unit has
+        shown which format it takes, which outranks what its firmware implies.
+        """
+        if not self._fallback_used:
+            self._account_version = account_management_version(
+                status.aircon.ModelNrRaw, status.firmware
+            )
+        return self._account_version
+
+    async def async_get_device_mac(self) -> str | None:
+        """The unit's MAC from getDeviceInfo, fetched once and kept.
+
+        None where the unit reports none. Transport and command errors
+        propagate.
+        """
+        if self._device_mac is None:
+            mac = (await self.get_info()).get("macAddress")
+            if isinstance(mac, str) and mac:
+                self._device_mac = mac
+        return self._device_mac
+
+    def _resolve_version(self, version: AccountManagementVersion) -> AccountManagementVersion:
+        """The format that can really be sent: V2 needs the MAC to put in it."""
+        if version is AccountManagementVersion.V2 and not self._device_mac:
+            if not self._missing_mac_logged:
+                self._missing_mac_logged = True
+                _LOGGER.debug("V2 account management without a known MAC, sending as V1")
+            return AccountManagementVersion.V1
+        return version
+
+    def _account_id(self, version: AccountManagementVersion) -> str:
+        if self._resolve_version(version) is AccountManagementVersion.V2 and self._device_mac:
+            return self._device_mac
+        return self._operator_id
+
     async def get_info(self) -> dict[str, Any]:
         """Simple command to get aircon details"""
         response = await self._post("getDeviceInfo")
@@ -553,32 +662,115 @@ class Repository:
         info = await self.get_info()
         return cast(str, info["airconId"])
 
-    async def update_account_info(self, airco_id: str, time_zone: str) -> dict[str, Any]:
-        """Update the account info on the airco (sets to operator id of the device)"""
+    async def update_account_info(
+        self,
+        airco_id: str,
+        time_zone: str,
+        *,
+        version: AccountManagementVersion | None = None,
+    ) -> dict[str, Any]:
+        """Update the account info on the airco (sets to operator id of the device).
+
+        Under V2 the account is the unit's MAC. `version` overrides the
+        configured one for this request.
+        """
+        version = version if version is not None else self._account_version
         contents = {
-            "accountId": self._operator_id,
+            "accountId": self._account_id(version),
             "airconId": airco_id,
             "remote": 0,
             "timezone": time_zone,
         }
-        return await self._post("updateAccountInfo", contents)
+        return await self._post("updateAccountInfo", contents, account_version=version)
 
     async def del_account_info(self, airco_id: str) -> dict[str, Any]:
         """delete the account info on the airco"""
-        contents = {"accountId": self._operator_id, "airconId": airco_id}
+        contents = {"accountId": self._account_id(self._account_version), "airconId": airco_id}
         return await self._post("deleteAccountInfo", contents)
 
     async def async_register(self, airco_id: str, time_zone: str) -> None:
-        """Register this operator id with the unit.
+        """Register this client with the unit, in the configured account format.
 
         Raises WfRacAccountTableFullError for result 2 and WfRacCommandError
         for any other refusal the library knows. A code it does not know is
         logged and let through, since refusing it would leave a unit that
         answers it unusable. An answer without a readable result is
         WfRacMalformedResponseError, and transport failures propagate.
+
+        A refusal that may be about the format (result 10 or 20, a code the
+        library does not know, an unreadable answer) is tried once more in the
+        other format, where there is one to try (V2 needs the MAC); the write
+        lock (1/11/12) and a full table (2) are not. If that is accepted the
+        repository stays on it - firmware strings do not always say which
+        account management a unit really has - and
+        `account_management_fallback_used` says so.
         """
         self._time_zone = time_zone
-        result = await self.update_account_info(airco_id, time_zone)
+        first = self._resolve_version(self._account_version)
+        other = (
+            AccountManagementVersion.V1
+            if first is AccountManagementVersion.V2
+            else self._resolve_version(AccountManagementVersion.V2)
+        )
+        if other is first:
+            await self._register_once(airco_id, time_zone, first)
+            return
+        try:
+            code = await self._register_once(airco_id, time_zone, first, tolerate_unknown=False)
+        except (_WfRacFormatRefusedError, WfRacMalformedResponseError) as first_error:
+            _LOGGER.debug(
+                "Registration as %s was refused (%s), trying %s",
+                first.name,
+                first_error,
+                other.name,
+            )
+            try:
+                await self._register_once(airco_id, time_zone, other, tolerate_unknown=False)
+            except (WfRacCommandError, WfRacMalformedResponseError):
+                raise first_error from None
+            self._settle_on(other)
+            return
+        if code != 0:
+            # An unknown code: the other format gets a chance, and if it does
+            # not take either, the original answer stands as it always did.
+            try:
+                await self._register_once(airco_id, time_zone, other, tolerate_unknown=False)
+            except (WfRacCommandError, WfRacMalformedResponseError):
+                self._warn_unknown_code(airco_id, code)
+            else:
+                self._settle_on(other)
+
+    def _settle_on(self, version: AccountManagementVersion) -> None:
+        _LOGGER.debug("Registration only worked as %s, staying on it", version.name)
+        self._account_version = version
+        self._fallback_used = True
+
+    def _warn_unknown_code(self, airco_id: str, code: int) -> None:
+        # The firmware we can read maps its handler's return value onto
+        # 0/1/2/11/12 only, so this is a branch nobody has reported; the
+        # log line is the evidence.
+        _LOGGER.warning(
+            "Airco [%s] answered the registration with result %s, which is not "
+            "a code this library knows. Continuing. Please report this together "
+            "with the module's firmware version",
+            airco_id,
+            code,
+        )
+
+    async def _register_once(
+        self,
+        airco_id: str,
+        time_zone: str,
+        version: AccountManagementVersion,
+        *,
+        tolerate_unknown: bool = True,
+    ) -> int:
+        """One registration request; returns the result code that was accepted.
+
+        An unknown non-zero code is returned rather than raised, and warned
+        about when `tolerate_unknown` is set.
+        """
+        result = await self.update_account_info(airco_id, time_zone, version=version)
         code = _result_code(result)
         if code is None:
             raise WfRacMalformedResponseError(
@@ -587,20 +779,13 @@ class Repository:
         if code == 2:
             raise WfRacAccountTableFullError(f"Aircon refused the registration: {RESULT_CODES[2]}")
         if code in RESULT_CODES and code != 0:
-            raise WfRacCommandError(
+            error = _WfRacFormatRefusedError if code in _FORMAT_REFUSALS else WfRacCommandError
+            raise error(
                 f"Aircon refused the registration with result {code} ({RESULT_CODES[code]})"
             )
-        if code != 0:
-            # The firmware we can read maps its handler's return value onto
-            # 0/1/2/11/12 only, so this is a branch nobody has reported; the
-            # log line is the evidence.
-            _LOGGER.warning(
-                "Airco [%s] answered the registration with result %s, which is not "
-                "a code this library knows. Continuing. Please report this together "
-                "with the module's firmware version",
-                airco_id,
-                code,
-            )
+        if code != 0 and tolerate_unknown:
+            self._warn_unknown_code(airco_id, code)
+        return code
 
     async def async_unregister(self, airco_id: str) -> bool:
         """Release this operator id's account slot; True only on result 0.
@@ -718,6 +903,15 @@ class Repository:
             await self.async_register(airco_id, self._time_zone)
             return await self._async_set_state(airco_id, frame)
 
+    def _log_write_not_registered(self) -> None:
+        # No switching of formats here: a write refused for a lock or a
+        # transient fault looks the same as one refused for the account, and
+        # flipping on every refusal would never settle.
+        _LOGGER.debug(
+            "setAirconStat refused as not registered while sending as %s",
+            self._resolve_version(self._account_version).name,
+        )
+
     def _encode_command(self, base: Aircon, params: Mapping[AirconCommands, Any]) -> str:
         stat = AirconStat.from_aircon(base)
         for key, value in params.items():
@@ -733,6 +927,7 @@ class Repository:
                 f"({describe_result('setAirconStat', code)})"
             )
         if code == 2:
+            self._log_write_not_registered()
             raise WfRacRegistrationError(
                 f"Aircon refused setAirconStat with result {code} "
                 f"({describe_result('setAirconStat', code)})"
@@ -777,6 +972,7 @@ class Repository:
                 f"({describe_result('setAirconStat', code)})"
             )
         if code == 2:
+            self._log_write_not_registered()
             raise WfRacRegistrationError(
                 f"Aircon refused setAirconStat with result {code} "
                 f"({describe_result('setAirconStat', code)})"

@@ -1,8 +1,11 @@
 """Per-model feature capability table, ported from the official app.
 
 Ground truth: the app's own `res/values/arrays.xml`
-(`model_no_type_function_*`, 5 tables x 17 flags) and `model/ModelNoType.java`
-(flag order, table selection).
+(`model_no_type_function_*`, 9 tables) and `model/ModelNoType.java` (flag
+order, table selection). The app's tables carry three more flags (vane
+adjustment lock and central control, set only on the PAC line, and the
+quarter-degree setpoint step of the 2026 Separate and High-end tables); they
+are not ported.
 """
 
 from dataclasses import dataclass
@@ -131,7 +134,30 @@ _ZT_2025: Final = ModelCapabilities(
     preset_temp_range_2=True,
     operation_data=True,
 )
-_FDT_2023: Final = ModelCapabilities(
+_GLOBAL_2026: Final = ModelCapabilities(
+    power_consumption=False,
+    vacant_property=True,
+    self_clean_operation=True,
+    wind_direction_lr=True,
+    entrust=True,
+    led_light=False,
+    auto_heating=True,
+    home_leave_mode=True,
+    temp_information=True,
+    indoor_and_outdoor_temp=True,
+    preset_temp_auto=False,
+    call_center_phone_number=False,
+    outdoor_temp_always_show=True,
+    outdoor_temp_outside_tokyo=False,
+    cool_hot_judge=True,
+    preset_temp_range_2=False,
+    operation_data=True,
+)
+# Separate-2026 and High-end-2026 repeat their predecessors' flags; they only
+# add the quarter-degree setpoint step, which is not ported.
+_SEPARATE_2026: Final = _SEPARATE_2021
+_HIGH_END_FOR_JAPANESE_2026: Final = _HIGH_END_FOR_JAPANESE_2023
+_PAC_2023: Final = ModelCapabilities(
     power_consumption=False,
     vacant_property=False,
     self_clean_operation=False,
@@ -140,7 +166,7 @@ _FDT_2023: Final = ModelCapabilities(
     led_light=True,
     auto_heating=False,
     home_leave_mode=False,
-    temp_information=False,
+    temp_information=True,
     indoor_and_outdoor_temp=True,
     preset_temp_auto=True,
     call_center_phone_number=False,
@@ -151,15 +177,18 @@ _FDT_2023: Final = ModelCapabilities(
     operation_data=False,
 )
 
-# Raw ModelNr byte -> table. Not a sequential scheme - hardcoded in
-# ModelNoType.java:getArrayPosition(): 1/2/3/64 map to their own table,
-# everything else (including 0) falls back to separate_2021.
+# Raw ModelNr byte -> table, as the official app decodes it: 0-6 map to their
+# own table, any other byte with bit 0x40 set is the PAC line, and everything
+# else falls back to separate_2021.
 _TABLE_BY_RAW: Final = {
     1: _GLOBAL_2022,
     2: _HIGH_END_FOR_JAPANESE_2023,
     3: _ZT_2025,
-    64: _FDT_2023,
+    4: _GLOBAL_2026,
+    5: _SEPARATE_2026,
+    6: _HIGH_END_FOR_JAPANESE_2026,
 }
+_PAC_BIT: Final = 0x40
 
 
 # `wind_direction_lr` says what the model line supports, not what the unit
@@ -170,4 +199,8 @@ _TABLE_BY_RAW: Final = {
 def get_capabilities(model_nr_raw: int) -> ModelCapabilities:
     """Return the capability table for a device's raw ModelNr byte
     (`content[0] & 127`, see rac_parser.py's `ModelNrRaw`)."""
-    return _TABLE_BY_RAW.get(model_nr_raw, _SEPARATE_2021)
+    if model_nr_raw in _TABLE_BY_RAW:
+        return _TABLE_BY_RAW[model_nr_raw]
+    if model_nr_raw & _PAC_BIT:
+        return _PAC_2023
+    return _SEPARATE_2021

@@ -8,6 +8,7 @@ airconStat protocol carried over it. Extracted from the
 remains the reference for the protocol's field notes.
 """
 
+from .account import AccountManagementVersion, account_management_version
 from .capabilities import ModelCapabilities, get_capabilities
 from .enums import AirFlow, OperationMode, ProtectionState, WindDirectionLR, WindDirectionUD
 from .error_codes import describe_error_code
@@ -68,6 +69,8 @@ from .service_data import (
 )
 
 __all__ = [
+    "AccountManagementVersion",
+    "account_management_version",
     "Repository",
     "WfRacError",
     "WfRacAccountTableFullError",
