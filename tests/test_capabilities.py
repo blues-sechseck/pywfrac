@@ -59,8 +59,24 @@ def test_raw_64_is_pac_2023():
     assert caps.vacant_property is False
 
 
-def test_unrecognized_raw_falls_back_to_separate_2021():
-    caps = get_capabilities(99)
+def test_raw_5_is_separate_2026():
+    # Same flags as separate_2021; only the unported quarter-degree step differs.
+    assert get_capabilities(5) == get_capabilities(0)
+
+
+def test_raw_6_is_high_end_for_japanese_2026():
+    assert get_capabilities(6) == get_capabilities(2)
+
+
+@pytest.mark.parametrize("raw_model", [65, 70, 99, 127])
+def test_any_raw_with_bit_0x40_is_pac_2023(raw_model):
+    # The app tests bit 0x40 alone once 0-6 have not matched.
+    assert get_capabilities(raw_model) == get_capabilities(64)
+
+
+@pytest.mark.parametrize("raw_model", [7, 50, 63])
+def test_unrecognized_raw_falls_back_to_separate_2021(raw_model):
+    caps = get_capabilities(raw_model)
     assert caps == get_capabilities(0)
 
 
@@ -83,7 +99,16 @@ _RANGE_2 = {
 @pytest.mark.parametrize(
     ("raw_model", "expected"),
     # zt_2025 (3) is the only preset_temp_range_2 table
-    [(0, _PLAIN), (1, _PLAIN), (2, _PLAIN), (4, _PLAIN), (64, _PLAIN), (3, _RANGE_2)],
+    [
+        (0, _PLAIN),
+        (1, _PLAIN),
+        (2, _PLAIN),
+        (4, _PLAIN),
+        (5, _PLAIN),
+        (6, _PLAIN),
+        (64, _PLAIN),
+        (3, _RANGE_2),
+    ],
 )
 def test_setpoint_range_per_mode(raw_model, expected):
     caps = get_capabilities(raw_model)

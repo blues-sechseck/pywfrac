@@ -752,7 +752,8 @@ class RacParser:
             stat_byte[8] |= 8
 
         # The app echoes the true model constant here, including the ones our
-        # ModelNr grouping folds away (3 = ZT, 4 = Global-2026, 64 = PAC) - a mismatch in this
+        # ModelNr grouping folds away (3 = ZT, 4 = Global-2026, 5/6 = the 2026
+        # Separate and High-end lines, 64 = PAC) - a mismatch in this
         # byte is what other clients saw rejected with result 12.
         model_nr_raw = aircon_stat.ModelNrRaw
         if not isinstance(model_nr_raw, int) or not 0 <= model_nr_raw <= 127:
@@ -813,14 +814,18 @@ class RacParser:
         ac_device.CoolHotJudge = (content[8] & 8) <= 0
         ac_device.ModelNrRaw = content[0] & 127
         ac_device.Capabilities = get_capabilities(ac_device.ModelNrRaw)
-        if ac_device.ModelNrRaw in (3, 4):
-            # ZT-2025 and Global-2026 have self-clean like ModelNr 2, and the
-            # app sets those bits by capability, not by model number, so they
-            # are grouped with it here. This grouping is protocol-only, not a
-            # feature-capability claim: both *do* have VacantProperty, unlike
-            # real ModelNr 2 units - see the capability table above - so
-            # occupancy/Home Leave gating must use Capabilities, not this
-            # ModelNr value.
+        if ac_device.ModelNrRaw == 5:
+            # Separate-2026 repeats the separate_2021 flags, so it shares
+            # ModelNr 0's wire handling.
+            ac_device.ModelNr = 0
+        elif ac_device.ModelNrRaw in (3, 4, 6):
+            # ZT-2025, Global-2026 and High-end-2026 have self-clean like
+            # ModelNr 2, and the app sets those bits by capability, not by
+            # model number, so they are grouped with it here. This grouping is
+            # protocol-only, not a feature-capability claim: ZT-2025 and
+            # Global-2026 *do* have VacantProperty, unlike real ModelNr 2
+            # units - see the capability table above - so occupancy/Home
+            # Leave gating must use Capabilities, not this ModelNr value.
             ac_device.ModelNr = 2
         else:
             ac_device.ModelNr = find_match(ac_device.ModelNrRaw, 0, 1, 2)

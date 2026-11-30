@@ -122,6 +122,25 @@ def test_model_nr_raw_4_maps_to_model_nr_2(parser):
     assert ac.Capabilities.operation_data is True
 
 
+def test_model_nr_raw_5_maps_to_model_nr_0(parser):
+    ac = Aircon()
+    content = [5] + [0] * 17
+    parser._parse_basic_settings(ac, content)
+    assert ac.ModelNrRaw == 5
+    assert ac.ModelNr == 0
+    assert ac.Capabilities.self_clean_operation is False
+
+
+def test_model_nr_raw_6_maps_to_model_nr_2(parser):
+    ac = Aircon()
+    content = [6] + [0] * 17
+    parser._parse_basic_settings(ac, content)
+    assert ac.ModelNrRaw == 6
+    assert ac.ModelNr == 2
+    assert ac.Capabilities.self_clean_operation is True
+    assert ac.Capabilities.vacant_property is False
+
+
 def test_model_nr_raw_unrecognized_yields_minus_one(parser):
     ac = Aircon()
     content = [99] + [0] * 17
@@ -783,7 +802,7 @@ def test_receive_to_bytes_entrust_round_trips(parser):
 
 @pytest.mark.parametrize(
     ("model_nr", "model_nr_raw"),
-    [(1, 1), (2, 2), (2, 3), (2, 4), (-1, 64)],
+    [(1, 1), (2, 2), (2, 3), (2, 4), (0, 5), (2, 6), (-1, 64)],
 )
 def test_receive_to_bytes_preserves_raw_model_byte(parser, model_nr, model_nr_raw):
     stat = _base_stat(ModelNr=model_nr, ModelNrRaw=model_nr_raw)
