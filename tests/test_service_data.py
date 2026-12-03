@@ -2,6 +2,9 @@
 
 from pywfrac import (
     SERVICE_DATA_BUDGET,
+    SERVICE_DATA_RELAX_AFTER,
+    SERVICE_DATA_STRETCH_MAX,
+    SERVICE_DATA_STRETCH_SPACING,
     CodeState,
     ServiceDataRefusals,
 )
@@ -136,3 +139,139 @@ def test_one_suspect_rides_at_a_time():
     chosen = refusals.admit([A, B, C])
     assert A in chosen
     assert len({B, C} & set(chosen)) == 1
+
+
+# --- stretch: a code whose requests are refused clearly more often ----------
+
+
+def _feed(refusals, pattern, codes, *, refused_every=None):
+    """Record requests; every `refused_every`-th one is refused."""
+    changed = []
+    for i in range(pattern):
+        refused = refused_every is not None and i % refused_every == 0
+        changed += refusals.note_request(codes, refused=refused)
+    return changed
+
+
+def _mixed(refusals, rounds, *, with_refused, without_refused):
+    """Alternate requests with code A and without it, refusing as given.
+
+    Returns every code whose factor changed along the way.
+    """
+    changed = []
+    for i in range(rounds):
+        changed += refusals.note_request(
+            (A, B), refused=i % with_refused == 0 if with_refused else False
+        )
+        changed += refusals.note_request(
+            (B,), refused=i % without_refused == 0 if without_refused else False
+        )
+    return changed
+
+
+def test_nothing_is_recorded_before_the_unit_answered():
+    refusals = ServiceDataRefusals()
+    for _ in range(60):
+        assert refusals.note_request((A, B), refused=True) == ()
+        assert refusals.note_request((B,), refused=False) == ()
+    assert refusals.stretch(A) == 1
+    assert refusals.stretch_summary() == {}
+
+
+def test_an_unknown_code_has_factor_one():
+    assert ServiceDataRefusals().stretch(0x7F) == 1
+
+
+def test_no_stretch_below_the_minimum_counts():
+    refusals = _proven(A, B)
+    # 3 refusals in 15 requests with A: neither enough requests nor refusals.
+    _mixed(refusals, 15, with_refused=5, without_refused=0)
+    assert refusals.stretch(A) == 1
+
+
+def test_a_clear_ratio_stretches_the_code():
+    refusals = _proven(A, B)
+    # ~11 % with A, ~0 % without it.
+    changed = _mixed(refusals, 50, with_refused=9, without_refused=0)
+    assert A in changed
+    assert refusals.stretch(A) >= 2
+    assert refusals.stretch(B) == 1
+    summary = refusals.stretch_summary()[A]
+    assert summary.factor == refusals.stretch(A)
+    assert summary.rate_with is not None and summary.rate_without is not None
+    assert summary.rate_with > summary.rate_without
+
+
+def test_equal_refusals_everywhere_stretch_nothing():
+    # Another client holding the write lock refuses requests with and without
+    # the code alike.
+    refusals = _proven(A, B)
+    _mixed(refusals, 50, with_refused=4, without_refused=4)
+    assert refusals.stretch(A) == 1
+    assert refusals.stretch(B) == 1
+
+
+def test_a_code_in_every_request_has_no_baseline_and_is_not_stretched():
+    refusals = _proven(A, B)
+    _feed(refusals, 100, (A, B), refused_every=4)
+    assert refusals.stretch(A) == 1
+
+
+def test_spacing_between_two_changes():
+    refusals = _proven(A, B)
+    first = None
+    for i in range(300):
+        changed = refusals.note_request((A, B), refused=i % 5 == 0)
+        changed += refusals.note_request((B,), refused=False)
+        if A in changed:
+            first = first or i
+            assert i - first >= 0
+            if refusals.stretch(A) == 4:
+                # Doubled again only after at least SPACING new requests with A.
+                assert i - first >= SERVICE_DATA_STRETCH_SPACING
+                break
+    assert refusals.stretch(A) == 4
+
+
+def test_the_factor_is_capped():
+    refusals = _proven(A, B)
+    for i in range(1000):
+        refusals.note_request((A, B), refused=i % 3 == 0)
+        refusals.note_request((B,), refused=False)
+    assert refusals.stretch(A) == SERVICE_DATA_STRETCH_MAX
+
+
+def test_the_factor_relaxes_after_a_clean_run():
+    refusals = _proven(A, B)
+    _mixed(refusals, 50, with_refused=9, without_refused=0)
+    before = refusals.stretch(A)
+    assert before >= 2
+    changed = []
+    for _ in range(SERVICE_DATA_RELAX_AFTER):
+        changed += refusals.note_request((A, B), refused=False)
+    assert A in changed
+    assert refusals.stretch(A) == before // 2
+
+
+def test_a_refusal_restarts_the_clean_run():
+    refusals = _proven(A, B)
+    _mixed(refusals, 50, with_refused=9, without_refused=0)
+    before = refusals.stretch(A)
+    refusals.note_request((A, B), refused=True)
+    for _ in range(SERVICE_DATA_RELAX_AFTER - 1):
+        refusals.note_request((A, B), refused=False)
+    assert refusals.stretch(A) == before
+    refusals.note_request((A, B), refused=False)
+    assert refusals.stretch(A) == before // 2
+
+
+def test_the_baseline_survives_a_long_run_with_the_code():
+    # A code asked only in one mode rides in every request while that mode
+    # lasts; the requests without it are from before.
+    refusals = _proven(A, B)
+    for _ in range(200):
+        refusals.note_request((B,), refused=False)
+    for i in range(300):
+        refusals.note_request((A, B), refused=i % 9 == 0)
+    assert refusals.stretch(A) >= 2
+    assert refusals.stretch(B) == 1
