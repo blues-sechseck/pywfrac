@@ -63,6 +63,7 @@ from .repository import (
     WfRacMalformedResponseError,
     WfRacRegistrationError,
     WfRacWriteRefusedError,
+    WriteAnswer,
     describe_result,
 )
 from .service_data import (
@@ -86,6 +87,7 @@ __all__ = [
     "AccountManagementVersion",
     "account_management_version",
     "Repository",
+    "WriteAnswer",
     "WfRacError",
     "WfRacAccountTableFullError",
     "WfRacCommandError",

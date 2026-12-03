@@ -1043,3 +1043,38 @@ async def test_send_command_propagates_transport_errors(repository, sleeps):
 
     with pytest.raises(WfRacConnectionError):
         await repo.async_send_command("airco-id", RacParser().translate_bytes(_STAT), {})
+
+
+async def test_the_answer_to_a_write_exposes_its_lock_timing(repository):
+    answer = json.dumps({"result": 0, "contents": {"airconStat": "AAA=", "expires": 1700000060}})
+    repo, _ = repository([_FakeResponse(200, answer)])
+    assert repo.last_write_answer is None
+
+    frame = await repo.send_airco_command("airco-id", "cmd", timestamp_offset=-55)
+
+    assert frame == "AAA="
+    seen = repo.last_write_answer
+    assert seen is not None
+    assert seen.expires == 1700000060
+    assert seen.timestamp is None
+    assert seen.sent_timestamp is not None
+
+
+async def test_a_refused_write_leaves_the_last_answer_alone(repository):
+    refused = json.dumps({"result": 11, "contents": {"airconStat": "AAA="}})
+    repo, _ = repository([_FakeResponse(200, refused)])
+
+    with pytest.raises(WfRacWriteRefusedError):
+        await repo.send_airco_command("airco-id", "cmd")
+
+    assert repo.last_write_answer is None
+
+
+async def test_an_odd_expires_reads_as_missing(repository):
+    answer = json.dumps({"result": 0, "contents": {"airconStat": "AAA=", "expires": True}})
+    repo, _ = repository([_FakeResponse(200, answer)])
+
+    await repo.send_airco_command("airco-id", "cmd")
+
+    assert repo.last_write_answer is not None
+    assert repo.last_write_answer.expires is None

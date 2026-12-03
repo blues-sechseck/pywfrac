@@ -11,6 +11,7 @@ import re
 import ssl
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
 
@@ -140,6 +141,20 @@ WRITE_LOCK_RETRY_DELAY = timedelta(seconds=10)
 # The lock runs 60 seconds, so a longer deadline came from a client whose clock
 # is off.
 WRITE_LOCK_MAX_WAIT = timedelta(seconds=61)
+
+
+@dataclass(frozen=True, slots=True)
+class WriteAnswer:
+    """What an accepted setAirconStat said about its write lock."""
+
+    expires: int | None  # when the unit says the lock ends, epoch seconds
+    timestamp: int | None  # the unit's own time stamp of the answer, if it sent one
+    sent_timestamp: int | None  # the `timestamp` this side stamped on the request
+
+
+def _whole_seconds(value: object) -> int | None:
+    """An integer second count, or None for anything else (bool included)."""
+    return value if type(value) is int else None
 
 
 def _result_code(response: dict[str, Any]) -> int | None:
@@ -278,6 +293,8 @@ class Repository:
         self._next_request_after = datetime.now()
         # Last refusal reported per command, see _report_result_code().
         self._refused_commands: dict[str, int] = {}
+        self._last_stamp: int | None = None
+        self._last_write_answer: WriteAnswer | None = None
         # Every non-zero result ever seen, per command. The log stays quiet
         # about refusals the caller recovers from; these counts are what a
         # diagnostics download carries instead.
@@ -451,6 +468,7 @@ class Repository:
             # every other request.
             "timestamp": round(time.time()) + timestamp_offset,
         }
+        self._last_stamp = data["timestamp"]
         if v2 and command == "setAirconStat":
             data["opemode"] = 0
         if contents is not None:
@@ -950,6 +968,16 @@ class Repository:
                 f"Aircon answered setAirconStat with an undecodable airconStat: {ex}"
             ) from ex
 
+    @property
+    def last_write_answer(self) -> WriteAnswer | None:
+        """Lock timing of the latest accepted setAirconStat, None before one.
+
+        A side channel so send_airco_command() keeps returning just the frame:
+        what the unit said about `expires` and `timestamp`, next to the
+        timestamp this side stamped on the request.
+        """
+        return self._last_write_answer
+
     async def send_airco_command(
         self, airco_id: str, command: str, *, timestamp_offset: int = 0
     ) -> str:
@@ -977,4 +1005,11 @@ class Repository:
                 f"Aircon refused setAirconStat with result {code} "
                 f"({describe_result('setAirconStat', code)})"
             )
+        contents_in = result.get("contents")
+        answer = contents_in if isinstance(contents_in, dict) else {}
+        self._last_write_answer = WriteAnswer(
+            expires=_whole_seconds(answer.get("expires")),
+            timestamp=_whole_seconds(answer.get("timestamp", result.get("timestamp"))),
+            sent_timestamp=self._last_stamp,
+        )
         return cast(str, result["contents"]["airconStat"])
