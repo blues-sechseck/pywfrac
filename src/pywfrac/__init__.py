@@ -33,6 +33,7 @@ from .parser import (
     SERVICE_DATA_HUMIDITY,
     SERVICE_DATA_INDOOR_COIL_OUTLET_RAW,
     SERVICE_DATA_INDOOR_COIL_RAW,
+    SERVICE_DATA_INTERNAL_SETPOINT,
     SERVICE_DATA_OPERATING_CURRENT,
     SERVICE_DATA_OUTDOOR_COIL_RAW,
     SERVICE_DATA_PROTECTION_RAW,
@@ -43,6 +44,7 @@ from .parser import (
     defrost_possible,
     defrost_status_bit,
     hot_start_possible,
+    setpoint_compensation,
 )
 from .repository import (
     MIN_TIME_BETWEEN_REQUESTS,
@@ -101,6 +103,7 @@ __all__ = [
     "defrost_status_bit",
     "defrost_possible",
     "hot_start_possible",
+    "setpoint_compensation",
     "SERVICE_DATA_BUDGET",
     "SERVICE_DATA_REFUSALS_TO_SUSPEND",
     "CodeState",
@@ -114,6 +117,7 @@ __all__ = [
     "SERVICE_DATA_EEV_PULSES",
     "SERVICE_DATA_HOT_GAS_TEMP",
     "SERVICE_DATA_HOT_START",
+    "SERVICE_DATA_INTERNAL_SETPOINT",
     "SERVICE_DATA_HUMIDITY",
     "SERVICE_DATA_INDOOR_COIL_OUTLET_RAW",
     "SERVICE_DATA_OPERATING_CURRENT",

@@ -25,6 +25,7 @@ from pywfrac import (
     defrost_possible,
     defrost_status_bit,
     hot_start_possible,
+    setpoint_compensation,
 )
 from pywfrac.models.aircon import (
     Aircon,
@@ -502,6 +503,25 @@ def test_parse_temperatures_hot_start(parser, op1, expected):
 
 
 @pytest.mark.parametrize(
+    ("op1", "op2", "expected", "raw"),
+    [
+        (0x13, 0x30, 24.0, 0x30),
+        (0x13, 0x2D, 22.5, 0x2D),
+        # 0xFF is the "no value" filler.
+        (0x13, 0xFF, None, 0xFF),
+        # Another selector is not this reading.
+        (0x12, 0x30, None, None),
+        (0x00, 0x30, None, None),
+    ],
+)
+def test_parse_temperatures_internal_setpoint(parser, op1, op2, expected, raw):
+    ac = Aircon()
+    parser._parse_temperatures(ac, [0x05, op1, op2 - 256 if op2 > 127 else op2, -1])
+    assert ac.InternalSetpoint == expected
+    assert ac.InternalSetpointRaw == raw
+
+
+@pytest.mark.parametrize(
     ("op2", "expected"),
     [
         (0, ProtectionState.NORMAL),
@@ -561,6 +581,8 @@ def test_parse_temperatures_service_data_absent_by_default(parser):
     assert ac.DefrostingRaw is None
     assert ac.HotStart is None
     assert ac.HotStartRaw is None
+    assert ac.InternalSetpoint is None
+    assert ac.InternalSetpointRaw is None
     assert ac.ServiceDataRaw == {}
 
 
@@ -1336,3 +1358,23 @@ def test_outdoor_coil_temp_is_requested_by_field():
 def test_defrost_possible_is_deprecated():
     with pytest.warns(DeprecationWarning, match="defrost_detected"):
         defrost_possible(Aircon(CompressorFrequency=40.0, OutdoorTemp=3.0))
+
+
+@pytest.mark.parametrize(
+    ("operation", "preset", "internal", "expected"),
+    [
+        (True, 21.0, 24.0, 3.0),
+        (True, 20.5, 24.0, 3.0),
+        (True, 22.0, 21.0, -1.0),
+        (True, 24.0, 25.0, 1.0),
+        (False, 21.0, 21.0, None),
+        (True, 21.0, None, None),
+    ],
+)
+def test_setpoint_compensation(operation, preset, internal, expected):
+    ac = Aircon(Operation=operation, PresetTemp=preset, InternalSetpoint=internal)
+    assert setpoint_compensation(ac) == expected
+
+
+def test_setpoint_compensation_without_a_reading():
+    assert setpoint_compensation(None) is None
