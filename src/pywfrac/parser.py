@@ -163,6 +163,31 @@ SERVICE_DATA_CODE_BY_FIELD: Final = {
     "InternalSetpointRaw": SERVICE_DATA_INTERNAL_SETPOINT,
 }
 
+# Fields that a plain poll leaves empty and only an operation-data segment
+# fills, so a caller carrying them across polls handles exactly these. The
+# status-derived ones (protection state, defrost, internal setpoint) are left
+# out: they are decoded afresh from each frame, not carried.
+_SERVICE_DATA_UNCARRIED: Final = frozenset(
+    {"Protection", "Defrosting", "DefrostingRaw", "InternalSetpoint", "InternalSetpointRaw"}
+)
+SERVICE_DATA_FIELDS: Final = tuple(
+    name for name in SERVICE_DATA_CODE_BY_FIELD if name not in _SERVICE_DATA_UNCARRIED
+)
+
+# Converted fields, and the raw field each is derived from. A conversion can
+# fail while its segment arrives perfectly well (the coil and hot-gas
+# temperatures are only calibrated over part of the byte range), so an empty
+# converted field next to a set raw field means "arrived, unusable" and not
+# "did not arrive".
+SERVICE_DATA_DERIVED_FROM: Final = {
+    "HotStart": "HotStartRaw",
+    "IndoorHumidity": "IndoorHumidityRaw",
+    "IndoorCoilTemp": "IndoorCoilRaw",
+    "IndoorCoilOutletTemp": "IndoorCoilOutletRaw",
+    "OutdoorCoilTemp": "OutdoorCoilRaw",
+    "HotGasTemp": "HotGasTempRaw",
+}
+
 # The coil thermistor is the same part as the two air sensors - MHI's manuals
 # print one characteristic for room air, indoor coil, outdoor coil and outdoor
 # air - sitting behind a different series resistor. That is why no indexing of

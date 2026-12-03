@@ -1378,3 +1378,17 @@ def test_setpoint_compensation(operation, preset, internal, expected):
 
 def test_setpoint_compensation_without_a_reading():
     assert setpoint_compensation(None) is None
+
+
+def test_the_carried_fields_are_aircon_fields_with_a_code():
+    from dataclasses import fields
+
+    from pywfrac import SERVICE_DATA_DERIVED_FROM, SERVICE_DATA_FIELDS, Aircon
+
+    names = {f.name for f in fields(Aircon)}
+    assert set(SERVICE_DATA_FIELDS) <= names
+    assert set(SERVICE_DATA_FIELDS) <= set(SERVICE_DATA_CODE_BY_FIELD)
+    assert "Protection" not in SERVICE_DATA_FIELDS
+    for converted, raw in SERVICE_DATA_DERIVED_FROM.items():
+        assert converted in SERVICE_DATA_FIELDS
+        assert raw in SERVICE_DATA_FIELDS
