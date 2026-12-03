@@ -1389,6 +1389,9 @@ def test_the_carried_fields_are_aircon_fields_with_a_code():
     assert set(SERVICE_DATA_FIELDS) <= names
     assert set(SERVICE_DATA_FIELDS) <= set(SERVICE_DATA_CODE_BY_FIELD)
     assert "Protection" not in SERVICE_DATA_FIELDS
+    # The internal setpoint (0x05) only arrives in some requests; it is carried.
+    assert {"InternalSetpoint", "InternalSetpointRaw"} <= set(SERVICE_DATA_FIELDS)
+    assert SERVICE_DATA_DERIVED_FROM["InternalSetpoint"] == "InternalSetpointRaw"
     for converted, raw in SERVICE_DATA_DERIVED_FROM.items():
         assert converted in SERVICE_DATA_FIELDS
         assert raw in SERVICE_DATA_FIELDS
