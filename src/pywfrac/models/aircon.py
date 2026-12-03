@@ -163,6 +163,10 @@ class Aircon(AirconBase):
     # Indoor unit hot start (0x0D); None for any answer other than 0x00/0x02.
     HotStart: bool | None = None
     HotStartRaw: int | None = None  # op1 as received
+    # Setpoint the indoor unit regulates on (0x05), deg C; None unless op1 is 0x13
+    # and op2 carries a value.
+    InternalSetpoint: float | None = None
+    InternalSetpointRaw: int | None = None  # op2 as received
     # Every operation-data segment of this frame as (op1, op2, op3), keyed by
     # code - decoded or not. The undecoded ones are what a reader without a
     # formula still gets to look at.

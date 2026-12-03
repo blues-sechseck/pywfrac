@@ -109,6 +109,15 @@ EEV_FULL_OPEN_PULSES: Final = 500
 # while it is active and 0x00 otherwise; a different model has answered 0x01,
 # which is not interpreted.
 SERVICE_DATA_HOT_START: Final = 0x0D
+# The setpoint the indoor unit regulates on internally. It rounds a half-degree
+# setpoint up to a whole degree and adds an offset that depends on the mode
+# (on the units measured: heating +2 to +3, auto and dry +1, cooling 0 to -1,
+# none while off). op1 is 0x13 for this reading and op2 is twice the
+# temperature in degrees C; 0xFF is the "no value" filler and is not
+# interpreted.
+SERVICE_DATA_INTERNAL_SETPOINT: Final = 0x05
+INTERNAL_SETPOINT_SELECTOR: Final = 0x13
+INTERNAL_SETPOINT_UNKNOWN: Final = 0xFF
 SERVICE_DATA_CODES: Final = (
     SERVICE_DATA_COMPRESSOR_FREQ,
     SERVICE_DATA_OPERATING_CURRENT,
@@ -123,6 +132,7 @@ SERVICE_DATA_CODES: Final = (
     SERVICE_DATA_HUMIDITY,
     SERVICE_DATA_DEFROST,
     SERVICE_DATA_HOT_START,
+    SERVICE_DATA_INTERNAL_SETPOINT,
 )
 SERVICE_DATA_CODE_BY_FIELD: Final = {
     "CompressorFrequency": SERVICE_DATA_COMPRESSOR_FREQ,
@@ -149,6 +159,8 @@ SERVICE_DATA_CODE_BY_FIELD: Final = {
     "DefrostingRaw": SERVICE_DATA_DEFROST,
     "HotStart": SERVICE_DATA_HOT_START,
     "HotStartRaw": SERVICE_DATA_HOT_START,
+    "InternalSetpoint": SERVICE_DATA_INTERNAL_SETPOINT,
+    "InternalSetpointRaw": SERVICE_DATA_INTERNAL_SETPOINT,
 }
 
 # The coil thermistor is the same part as the two air sensors - MHI's manuals
@@ -377,6 +389,18 @@ def hot_start_possible(airco: Aircon | None) -> bool:
     if airco is None or not airco.Operation:
         return False
     return _is_heating(airco)
+
+
+def setpoint_compensation(airco: Aircon | None) -> float | None:
+    """The offset in K the indoor unit adds to the setpoint in the current mode.
+
+    The internal setpoint minus the preset temperature rounded up to a whole
+    degree, which is what the unit does before it adds the offset. None while
+    the unit is off or without an internal setpoint reading.
+    """
+    if airco is None or not airco.Operation or airco.InternalSetpoint is None:
+        return None
+    return airco.InternalSetpoint - math.ceil(airco.PresetTemp)
 
 
 def is_external_temperature_mode(operation: bool, operation_mode: int) -> bool:
@@ -966,6 +990,10 @@ class RacParser:
         elif code == SERVICE_DATA_HOT_START:
             ac_device.HotStartRaw = op1
             ac_device.HotStart = {0x00: False, 0x02: True}.get(op1)
+        elif code == SERVICE_DATA_INTERNAL_SETPOINT and op1 == INTERNAL_SETPOINT_SELECTOR:
+            ac_device.InternalSetpointRaw = op2
+            if op2 != INTERNAL_SETPOINT_UNKNOWN:
+                ac_device.InternalSetpoint = op2 / 2
         elif code == SERVICE_DATA_SILENT_OPERATION and op1 == SILENT_OPERATION_SELECTOR:
             ac_device.SilentOperation = bool(op2 & SILENT_OPERATION_BIT)
 
