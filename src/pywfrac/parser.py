@@ -165,11 +165,9 @@ SERVICE_DATA_CODE_BY_FIELD: Final = {
 
 # Fields that a plain poll leaves empty and only an operation-data segment
 # fills, so a caller carrying them across polls handles exactly these. The
-# status-derived ones (protection state, defrost, internal setpoint) are left
-# out: they are decoded afresh from each frame, not carried.
-_SERVICE_DATA_UNCARRIED: Final = frozenset(
-    {"Protection", "Defrosting", "DefrostingRaw", "InternalSetpoint", "InternalSetpointRaw"}
-)
+# protection state and the defrost flag are left out: they are decoded afresh
+# from each frame, not carried.
+_SERVICE_DATA_UNCARRIED: Final = frozenset({"Protection", "Defrosting", "DefrostingRaw"})
 SERVICE_DATA_FIELDS: Final = tuple(
     name for name in SERVICE_DATA_CODE_BY_FIELD if name not in _SERVICE_DATA_UNCARRIED
 )
@@ -182,6 +180,7 @@ SERVICE_DATA_FIELDS: Final = tuple(
 SERVICE_DATA_DERIVED_FROM: Final = {
     "HotStart": "HotStartRaw",
     "IndoorHumidity": "IndoorHumidityRaw",
+    "InternalSetpoint": "InternalSetpointRaw",
     "IndoorCoilTemp": "IndoorCoilRaw",
     "IndoorCoilOutletTemp": "IndoorCoilOutletRaw",
     "OutdoorCoilTemp": "OutdoorCoilRaw",
