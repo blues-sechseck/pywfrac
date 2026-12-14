@@ -80,11 +80,13 @@ def _printable(raw: bytes) -> str:
 # this long between successive requests
 MIN_TIME_BETWEEN_REQUESTS = timedelta(seconds=1)
 
-# Ceiling for a single request. The adapter is slow and frequently answers in
-# 10-20s, so this cannot be tightened much - but it must leave room for a
-# second attempt inside the same coordinator poll, because discovery tries one
-# protocol and then the other. Device.POLL_TIMEOUT is derived from it; see the
-# note there for what happens when the two are equal.
+# Ceiling for a single request. An idle unit answers in about 1.5s, but the
+# module serves one connection at a time, and a client that opens one and
+# sends nothing stalls every request behind it for about 18s. A request has to
+# survive that wait, so this cannot be tightened much - but it must leave room
+# for a second attempt inside the same coordinator poll, because discovery
+# tries one protocol and then the other. Device.POLL_TIMEOUT is derived from
+# it; see the note there for what happens when the two are equal.
 REQUEST_TIMEOUT = timedelta(seconds=25)
 
 _REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT.total_seconds())
