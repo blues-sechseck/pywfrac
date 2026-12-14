@@ -78,9 +78,14 @@ from .service_data import (
     SERVICE_DATA_STRETCH_RATIO,
     SERVICE_DATA_STRETCH_SPACING,
     SERVICE_DATA_STRETCH_WINDOW,
+    SIZE_DECAY_PERIOD,
+    SIZE_PROBE_AFTER,
+    SIZE_PROBE_MAX,
     CodeState,
     CodeStretch,
+    RequestSizeLimit,
     ServiceDataRefusals,
+    SizeChange,
 )
 
 __all__ = [
@@ -132,6 +137,11 @@ __all__ = [
     "CodeStretch",
     "CodeState",
     "ServiceDataRefusals",
+    "RequestSizeLimit",
+    "SizeChange",
+    "SIZE_DECAY_PERIOD",
+    "SIZE_PROBE_AFTER",
+    "SIZE_PROBE_MAX",
     "SERVICE_DATA_CODE_BY_FIELD",
     "SERVICE_DATA_DERIVED_FROM",
     "SERVICE_DATA_FIELDS",
