@@ -347,6 +347,41 @@ async def test_discovery_falls_back_to_https_on_a_command_error(repository):
     ]
 
 
+@pytest.mark.parametrize(
+    "failure", [TimeoutError(), ClientConnectionError("Connection reset by peer")]
+)
+async def test_a_write_stays_on_a_stored_method(repository, failure):
+    """A lost write is no sign of a changed protocol; the other one would only
+    get a reset from a module that does not speak it.
+    """
+    repo, session = repository([failure, _FakeResponse(200, _OK_BODY)], method="http")
+
+    with pytest.raises(WfRacConnectionError):
+        await repo.send_airco_command("airco-id", "cmd")
+
+    assert session.urls == ["http://127.0.0.1:51443/beaver/command/setAirconStat"]
+    assert repo.method == "http"
+
+
+async def test_a_read_after_a_lost_write_still_finds_a_changed_protocol(repository):
+    repo, session = repository(
+        [
+            ClientConnectionError("write lost"),
+            ClientConnectionError("old protocol refused"),
+            _FakeResponse(200, _OK_BODY),
+        ],
+        method="http",
+    )
+    repo._ssl_context = ssl.create_default_context()
+
+    with pytest.raises(WfRacConnectionError):
+        await repo.send_airco_command("airco-id", "cmd")
+    await repo.get_aircon_stats("airco-id")
+
+    assert repo.method == "https"
+    assert session.urls[-1] == "https://127.0.0.1:51443/beaver/command/getAirconStat"
+
+
 async def test_refusal_in_the_result_field_is_reported_once(repository, caplog):
     """HTTP 200 with a non-zero result is a request the unit accepted and did
     not carry out - invisible until now (#212). Reported, but not acted on:

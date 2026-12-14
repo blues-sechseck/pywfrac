@@ -485,7 +485,15 @@ class Repository:
                 stored = self._method is not None
                 first = self._method or self._preferred_method
                 methods: tuple[str, ...] = (first,) if first else ()
-                methods += tuple(method for method in ("http", "https") if method not in methods)
+                # A write over a method that has worked stays on it. Its
+                # timeout or reset does not say the protocol changed - the
+                # module may even have applied it - and the other protocol
+                # cannot answer anyway; a changed protocol is found by the
+                # next read.
+                if not (stored and command in _V2_COMMANDS):
+                    methods += tuple(
+                        method for method in ("http", "https") if method not in methods
+                    )
                 if not stored:
                     _LOGGER.debug("No stored method; attempting discovery...")
 
@@ -505,6 +513,10 @@ class Repository:
                             raise
                         first_error = first_error or ex
                         if index == len(methods) - 1:
+                            if stored and len(methods) == 1:
+                                # A write that stayed on its method: the
+                                # method is still the one to use.
+                                raise
                             if stored:
                                 # Keep the failed method as the first one to
                                 # try, so an unchanged unit recovers without an
